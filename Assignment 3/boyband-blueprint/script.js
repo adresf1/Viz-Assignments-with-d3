@@ -35,7 +35,7 @@ let bands = [];
 let hairColors = [];
 let selectedBand = null;
 let activeHairColor = "all";
-let sortMode = "size";
+let sortMode = "size-desc";
 
 
 // --------------------------------------------------
@@ -96,8 +96,14 @@ function prepareData(data) {
 function getOrderedBands() {
   const result = [...bands];
 
-  if (sortMode === "alpha") {
+  if (sortMode === "alphabetical") {
     result.sort((a, b) => a.band.localeCompare(b.band));
+  } else if (sortMode === "size-asc") {
+    result.sort(
+      (a, b) =>
+        d3.ascending(a.total, b.total) ||
+        d3.ascending(a.band, b.band)
+    );
   } else {
     result.sort(
       (a, b) =>
@@ -400,10 +406,10 @@ function setupReset() {
   resetButton.on("click", function () {
     selectedBand = null;
     activeHairColor = "all";
-    sortMode = "size";
+    sortMode = "size-desc";
 
     filterSelect.property("value", "all");
-    sortSelect.property("value", "size");
+    sortSelect.property("value", "size-desc");
 
     d3.select("#detail-title")
       .text("Explore a band");
