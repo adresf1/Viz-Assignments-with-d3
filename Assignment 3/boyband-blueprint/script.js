@@ -18,6 +18,9 @@ const HAIR_COLORS = {
   brown: "#9b6545",
   blonde: "#e6c45e",
   "strawberry blonde": "#d88768",
+  red: "#c94c4c",
+  blue: "#4f81bd",
+  silver: "#a7adb4",
   green: "#5c9a77",
   unknown: "#b9bdc6"
 };
