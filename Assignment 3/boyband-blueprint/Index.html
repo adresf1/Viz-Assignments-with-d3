@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -12,175 +11,190 @@
   <!-- D3.js library -->
   <script src="https://d3js.org/d3.v7.min.js"></script>
 
-  <!-- Your own JavaScript -->
+  <!-- Own JavaScript -->
   <script src="script.js" defer></script>
 </head>
 
 <body>
-  <header class="page-header">
-    <div class="header-content">
-      <p class="eyebrow">DATA VISUALIZATION PROJECT</p>
+  <main class="page">
+
+    <!-- 1. Title and introduction -->
+    <header class="page-header">
       <h1>The Boyband Blueprint</h1>
-      <p class="intro">
-        Exploring the visual identity of boybands through hair color.
+      <p>
+        Is there a recipe for a boyband member? This visualization places
+        every band in the dataset around one circle and draws each member
+        as a line growing out of his band. By comparing line lengths,
+        dot sizes and dot colors you can see how similar &mdash; or how
+        different &mdash; the members of a boyband really look.
       </p>
-    </div>
-  </header>
+      <p class="question">
+        <strong>Question:</strong> How uniform are boybands in height and
+        hair (color, length and frosted tips), and which bands break the
+        pattern?
+      </p>
+    </header>
 
-  <main class="page-container">
+    <!-- 2. Reading guide / legend -->
+    <section class="how-to-read" aria-labelledby="how-to-read-title">
+      <h2 id="how-to-read-title">How to read this visualization</h2>
 
-    <section class="intro-section">
-      <div>
-        <h2>What makes a boyband recognizable?</h2>
-        <p>
-          Boybands are often recognized by their distinctive styles.
-          This visualization explores how hair-color composition differs
-          between the boybands represented in the dataset.
-        </p>
-      </div>
+      <div class="legend-grid">
+        <div class="legend-block">
+          <h3>Each arc is a band</h3>
+          <div id="legend-band"></div>
+        </div>
 
-      <div class="research-question">
-        <span class="small-label">RESEARCH QUESTION</span>
-        <p>
-          How does hair-color composition differ between the boybands
-          represented in the dataset?
-        </p>
+        <div class="legend-block">
+          <h3>How tall is he?</h3>
+          <div id="legend-height"></div>
+        </div>
+
+        <div class="legend-block">
+          <h3>What is his hair length?</h3>
+          <div id="legend-length"></div>
+        </div>
+
+        <div class="legend-block">
+          <h3>What color is his hair?</h3>
+          <div id="legend-color"></div>
+        </div>
+
+        <div class="legend-block">
+          <h3>Did he frost his tips?</h3>
+          <div id="legend-frosted"></div>
+        </div>
       </div>
     </section>
 
-    <section class="dashboard">
+    <!-- 3. Chart and details panel -->
+    <section class="explorer">
 
-      <div class="chart-card">
-        <div class="section-heading">
-          <div>
-            <p class="eyebrow">THE DATA</p>
-            <h2>Hair color by boyband</h2>
+      <div class="chart-area">
+        <div class="toolbar">
+          <p class="hint">Click on a boyband to explore its members</p>
+
+          <div class="controls">
+            <label>
+              Highlight hair color
+              <select id="hair-filter">
+                <option value="all">All hair colors</option>
+              </select>
+            </label>
+
+            <label>
+              Order bands
+              <select id="sort-select">
+                <option value="alphabetical">Alphabetically</option>
+                <option value="size-desc">Most members first</option>
+                <option value="height-desc">Tallest average first</option>
+              </select>
+            </label>
           </div>
-
-          <p class="chart-instruction">
-            Hover over a segment or click a band to explore.
-          </p>
         </div>
 
-        <div class="controls">
-          <div class="control-group">
-            <label for="hair-filter">Filter by hair color</label>
-            <select id="hair-filter">
-              <option value="all">All hair colors</option>
-            </select>
-          </div>
-
-          <div class="control-group">
-            <label for="sort-select">Sort bands</label>
-            <select id="sort-select">
-              <option value="alphabetical">Alphabetically</option>
-              <option value="size-desc">Largest first</option>
-              <option value="size-asc">Smallest first</option>
-            </select>
-          </div>
-
-          <button id="reset-button" type="button">
-            Reset view
-          </button>
-        </div>
-
-        <div id="status" class="status-message" aria-live="polite">
-          Loading dataset...
-        </div>
-
-        <div id="chart" class="chart-container"></div>
-
-        <div class="chart-footer">
-          <div>
-            <h3>Hair-color legend</h3>
-            <div id="legend" class="legend"></div>
-          </div>
-
-          <p class="chart-note">
-            Each slice represents a boyband. Colored segments show the
-            number of members recorded for each hair color. Larger
-            segments indicate higher counts.
-          </p>
-        </div>
+        <div id="status" class="status" aria-live="polite">Loading dataset...</div>
+        <div id="chart" class="chart"></div>
+        <div id="tooltip" class="tooltip" hidden></div>
       </div>
 
-      <aside class="details-card">
-        <p class="eyebrow">EXPLORE A BAND</p>
-        <h2 id="detail-title">Select a boyband</h2>
+      <aside id="details" class="details" aria-live="polite">
+        <div class="details-empty" id="details-empty">
+          <p class="details-label">Selected band</p>
+          <h2>None yet</h2>
+          <p>
+            Click an arc (or a band name) in the circle. The band is
+            highlighted and its members are listed here.
+          </p>
+        </div>
 
-        <p id="detail-summary" class="detail-summary">
-          Click a band in the chart to see its members and hair-color
-          composition.
-        </p>
-
-        <div id="detail-breakdown" class="detail-breakdown"></div>
-
-        <div class="member-section">
-          <h3>Members</h3>
-          <div id="member-list">
-            <p class="muted">
-              No band selected yet.
-            </p>
+        <div class="details-content" id="details-content" hidden>
+          <div class="details-top">
+            <p class="details-label">Selected band</p>
+            <button id="close-details" class="close-button" type="button"
+                    aria-label="Close details">&times;</button>
           </div>
+          <h2 id="details-title"></h2>
+          <p id="details-summary" class="details-summary"></p>
+          <ul id="member-list" class="member-list"></ul>
         </div>
       </aside>
 
     </section>
 
-    <section class="reading-section">
-      <p class="eyebrow">HOW TO READ THE CHART</p>
-      <h2>Understanding the visualization</h2>
+    <p class="sources">
+      Source: boyband dataset (boys.csv) provided for the course, 234
+      members in 55 bands. The dataset does not state a unit for height;
+      the values (60&ndash;79) only make sense as inches, so they are
+      converted to centimetres (1 inch = 2.54 cm, e.g. 70 in &asymp; 178 cm).
+      Height is missing for about half of the members and is then drawn
+      as a short dashed stub.
+    </p>
 
-      <div class="reading-grid">
-        <article class="reading-card">
-          <span class="reading-number">01</span>
-          <h3>Each slice is a band</h3>
-          <p>
-            Every angular slice represents one boyband. The position
-            around the circle identifies the band.
-          </p>
-        </article>
+    <!-- 4. Reflection -->
+    <section class="reflection">
+      <h2>Reflection</h2>
 
-        <article class="reading-card">
-          <span class="reading-number">02</span>
-          <h3>Colors represent hair color</h3>
-          <p>
-            Each color corresponds to a hair-color category. The legend
-            helps you identify the categories.
-          </p>
-        </article>
-
-        <article class="reading-card">
-          <span class="reading-number">03</span>
-          <h3>Segment size represents count</h3>
-          <p>
-            The radial thickness of a colored segment represents the
-            number of members recorded in that hair-color category.
-          </p>
-        </article>
-      </div>
-    </section>
-
-    <section class="reflection-section">
-      <p class="eyebrow">REFLECTION</p>
-      <h2>What can the data tell us?</h2>
+      <h3>What does the visualization communicate?</h3>
       <p>
-        The visualization makes it possible to compare the recorded
-        hair-color composition of different boybands. Filtering and
-        selecting bands can reveal similarities and differences that
-        may be harder to see in a table.
+        Most boybands follow a clear blueprint: members are around
+        173&ndash;180 cm tall, have short or medium hair and dark (black or
+        brown) hair. The circle makes this visible as a calm, regular
+        pattern of similar lines and dark dots, so the exceptions &mdash;
+        blonde or dyed hair, long hair, frosted tips and unusually tall
+        or short members &mdash; stand out immediately.
       </p>
-      <p class="data-caveat">
-        <strong>Data limitation:</strong> The chart reflects the members
-        represented in this dataset. It should not automatically be
-        interpreted as a complete record of every real-life member of
-        each band. Missing hair-color values may also affect comparisons.
+
+      <h3>Marks and channels</h3>
+      <table>
+        <thead>
+          <tr><th>Attribute</th><th>Mark</th><th>Channel</th><th>Why</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>band</td><td>Arc (d3.pie + d3.arc)</td>
+            <td>Angular position, arc length = number of members</td>
+            <td>Groups members by band; arc length lets bigger bands take more space.</td>
+          </tr>
+          <tr>
+            <td>height</td><td>Line</td><td>Length</td>
+            <td>Length is one of the most accurate channels for a quantitative value.</td>
+          </tr>
+          <tr>
+            <td>hair_length</td><td>Circle</td><td>Size (area)</td>
+            <td>An ordered attribute (short &lt; medium &lt; long) fits an ordered channel.</td>
+          </tr>
+          <tr>
+            <td>hair_color</td><td>Circle</td><td>Color hue</td>
+            <td>Categorical attribute with a natural real-world color mapping.</td>
+          </tr>
+          <tr>
+            <td>hair_frosted</td><td>Diamond</td><td>Shape (present / absent) + hue</td>
+            <td>A rare yes/no attribute; a separate shape only appears where it is true.</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <h3>Interaction</h3>
+      <p>
+        Clicking a band highlights its arc and members and opens a panel
+        with the members' names, birth dates, height and hair. Hovering a
+        member shows a tooltip. A hair-color highlight shows where one
+        color appears across all bands, and the bands can be reordered
+        by name, size or average height. The interactions let the reader
+        go from the overall pattern to the individual member without
+        losing the context of the whole circle.
+      </p>
+
+      <h3>Not visualized</h3>
+      <p>
+        Eye color, skin, clothing, accessories, facial hair and instrument
+        are left out to keep one clear question about the "look" of
+        height and hair. Several of them have many missing values or
+        free-text combinations, and skin color is sensitive and not
+        needed for the argument.
       </p>
     </section>
-
-    <footer class="page-footer">
-      <p>The Boyband Blueprint · Data Visualization Project</p>
-    </footer>
 
   </main>
 </body>

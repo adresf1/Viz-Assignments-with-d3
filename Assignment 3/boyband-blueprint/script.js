@@ -1,152 +1,346 @@
-
 /*
   THE BOYBAND BLUEPRINT
-  Radial stacked bar chart built with D3.js v7.
+  Radial visualization built with D3.js v7.
 
-  Required CSV columns:
-  band, name, hair_color
-
-  Place boyband.csv in the same folder as index.html.
+  - The circle is divided into one arc per band (d3.pie + d3.arc).
+    Arc length = number of members in the band.
+  - Every member is a line growing outward from his band's arc
+    (positions calculated with Math.sin / Math.cos).
+      line length  -> height
+      circle size  -> hair length
+      circle color -> hair color
+      diamond      -> frosted tips (and their color)
 */
 
 // --------------------------------------------------
 // 1. CONFIGURATION
 // --------------------------------------------------
 
+const SIZE = 810;               // SVG viewBox width and height
+const RING_INNER = 190;           // inner radius of the band ring
+const RING_OUTER = 212;           // outer radius of the band ring
+const LABEL_RADIUS = RING_INNER - 6;
+const LINE_START = RING_OUTER + 6;
+const UNKNOWN_HEIGHT_LENGTH = 14; // short dashed stub when height is missing
+
 const HAIR_COLORS = {
-  black: "#343840",
-  brown: "#9b6545",
-  blonde: "#e6c45e",
-  "strawberry blonde": "#d88768",
-  red: "#c94c4c",
-  blue: "#4f81bd",
-  silver: "#a7adb4",
-  green: "#5c9a77",
-  unknown: "#b9bdc6"
+  black: "#2f2f33",
+  brown: "#8b5a3c",
+  blonde: "#e9c85b",
+  "strawberry blonde": "#e0936b",
+  red: "#c0392b",
+  blue: "#3f7fc1",
+  silver: "#c3c8ce",
+  green: "#3f9a5f",
+  unknown: "#ffffff"
 };
 
-const EXTRA_COLORS = d3.schemeTableau10;
+const HAIR_LENGTH_RADIUS = {
+  short: 2.5,
+  medium: 4,
+  long: 6,
+  unknown: 2.5
+};
+
+// "yes" in the data means classic light frosted tips.
+const FROSTED_COLORS = {
+  yes: "#f3dc6b",
+  green: "#3f9a5f",
+  red: "#c0392b"
+};
+
+// The dataset stores height in inches (values 60-79).
+// It is converted to centimetres when the data is loaded.
+const CM_PER_INCH = 2.54;
+
+// Height (cm) -> line length (px). Heights in the data range 152-201 cm.
+const heightScale = d3.scaleLinear()
+  .domain([150, 205])
+  .range([30, 150])
+  .clamp(true);
+
+const diamond = d3.symbol().type(d3.symbolDiamond).size(36);
+
+// --------------------------------------------------
+// 2. STATE AND DOM REFERENCES
+// --------------------------------------------------
+
+const state = {
+  members: [],
+  bands: [],
+  selectedBand: null,
+  activeHairColor: "all",
+  sortMode: "alphabetical"
+};
 
 const chartContainer = d3.select("#chart");
+const chartArea = document.querySelector(".chart-area");
+const tooltip = d3.select("#tooltip");
 const status = d3.select("#status");
-const filterSelect = d3.select("#hair-filter");
-const sortSelect = d3.select("#sort-select");
-const resetButton = d3.select("#reset-button");
-
-let rawData = [];
-let bands = [];
-let hairColors = [];
-let selectedBand = null;
-let activeHairColor = "all";
-let sortMode = "size-desc";
 
 
 // --------------------------------------------------
-// 2. DATA CLEANING AND PREPARATION
+// 3. HELPERS
 // --------------------------------------------------
 
-function normalizeHairColor(value) {
-  const color = (value || "").trim().toLowerCase();
-
-  return color === "" ? "unknown" : color;
-}
-
-function getHairColor(hairColor, index = 0) {
-  return HAIR_COLORS[hairColor] ||
-    EXTRA_COLORS[index % EXTRA_COLORS.length];
-}
-
-function prepareData(data) {
-  // Clean important text fields.
-  data.forEach(function (member) {
-    member.band = (member.band || "Unknown band").trim();
-    member.name = (member.name || "Unnamed member").trim();
-    member.hair_color = normalizeHairColor(member.hair_color);
-  });
-
-  // Find every hair-color category in the actual dataset.
-  hairColors = Array.from(
-    new Set(data.map(member => member.hair_color))
-  ).sort((a, b) => a.localeCompare(b));
-
-  // Group members by band.
-  const groupedBands = d3.group(data, member => member.band);
-
-  // Count members in each hair-color category for every band.
-  return Array.from(groupedBands, function ([bandName, members]) {
-    const counts = {};
-
-    hairColors.forEach(function (color) {
-      counts[color] = members.filter(
-        member => member.hair_color === color
-      ).length;
-    });
-
-    return {
-      band: bandName,
-      members: members,
-      counts: counts,
-      total: members.length
-    };
-  });
-}
-
-
-// --------------------------------------------------
-// 3. SORTING
-// --------------------------------------------------
-
-function getOrderedBands() {
-  const result = [...bands];
-
-  if (sortMode === "alphabetical") {
-    result.sort((a, b) => a.band.localeCompare(b.band));
-  } else if (sortMode === "size-asc") {
-    result.sort(
-      (a, b) =>
-        d3.ascending(a.total, b.total) ||
-        d3.ascending(a.band, b.band)
-    );
-  } else {
-    result.sort(
-      (a, b) =>
-        d3.descending(a.total, b.total) ||
-        d3.ascending(a.band, b.band)
-    );
-  }
-
-  return result;
-}
-
-
-// --------------------------------------------------
-// 4. COLOR LEGEND
-// --------------------------------------------------
-
-function drawLegend() {
-  const legend = d3.select("#legend");
-  legend.html("");
-
-  hairColors.forEach(function (color, index) {
-    const item = legend.append("div")
-      .attr("class", "legend-item");
-
-    item.append("span")
-      .attr("class", "swatch")
-      .style("background", getHairColor(color, index));
-
-    item.append("span")
-      .text(capitalize(color));
-  });
+function clean(value) {
+  return (value || "").trim().toLowerCase();
 }
 
 function capitalize(text) {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
+// 177.8 -> "178 cm"
+function formatHeight(cm) {
+  if (cm == null) return "height unknown";
+  return `${Math.round(cm)} cm`;
+}
+
+// Point on a circle. Angle 0 is 12 o'clock, clockwise (same as d3.arc).
+function polar(radius, angle) {
+  return [radius * Math.sin(angle), -radius * Math.cos(angle)];
+}
+
+function lineLength(member) {
+  return member.height == null
+    ? UNKNOWN_HEIGHT_LENGTH
+    : heightScale(member.height);
+}
+
+function hairFill(member) {
+  return HAIR_COLORS[member.hairColor] || "#999";
+}
+
+function describeMember(member) {
+  const hair = member.hairColor === "unknown"
+    ? "unknown hair color"
+    : `${member.hairColor} hair`;
+
+  const length = member.hairLength === "unknown"
+    ? ""
+    : `${member.hairLength}, `;
+
+  const frosted = member.frosted
+    ? ` · frosted tips${member.frosted !== "yes" ? ` (${member.frosted})` : ""}`
+    : "";
+
+  return `${formatHeight(member.height)} · ${length}${hair}${frosted}`;
+}
+
 
 // --------------------------------------------------
-// 5. RADIAL STACKED BAR CHART
+// 4. DATA PREPARATION
+// --------------------------------------------------
+
+function prepareMember(row) {
+  const height = parseFloat(row.height);
+  const frosted = clean(row.hair_frosted);
+
+  return {
+    band: (row.band || "Unknown band").trim(),
+    name: (row.name || "Unnamed member").trim(),
+    dob: (row.dob || "").trim() || "unknown",
+    hairColor: clean(row.hair_color) || "unknown",
+    hairLength: clean(row.hair_length) || "unknown",
+    frosted: frosted === "" || frosted === "no" ? null : frosted,
+    // inches -> cm (e.g. 70 in * 2.54 = 177.8 cm)
+    height: Number.isFinite(height) ? height * CM_PER_INCH : null
+  };
+}
+
+function groupBands(members) {
+  return Array.from(
+    d3.group(members, d => d.band),
+    ([band, bandMembers]) => {
+      const known = bandMembers.filter(m => m.height != null);
+
+      return {
+        band: band,
+        members: bandMembers,
+        total: bandMembers.length,
+        avgHeight: known.length ? d3.mean(known, m => m.height) : null,
+        knownHeights: known.length
+      };
+    }
+  );
+}
+
+function getOrderedBands() {
+  const bands = [...state.bands];
+
+  if (state.sortMode === "size-desc") {
+    bands.sort((a, b) =>
+      d3.descending(a.total, b.total) || d3.ascending(a.band, b.band));
+  } else if (state.sortMode === "height-desc") {
+    // Bands without any known height go last.
+    bands.sort((a, b) =>
+      d3.descending(a.avgHeight ?? -1, b.avgHeight ?? -1) ||
+      d3.ascending(a.band, b.band));
+  } else {
+    bands.sort((a, b) => a.band.localeCompare(b.band));
+  }
+
+  return bands;
+}
+
+function getHairColorsInData() {
+  // Most common first, "unknown" always last.
+  return Array.from(
+    d3.rollup(state.members, v => v.length, d => d.hairColor)
+  )
+    .sort((a, b) =>
+      (a[0] === "unknown") - (b[0] === "unknown") ||
+      d3.descending(a[1], b[1]))
+    .map(d => d[0]);
+}
+
+
+// --------------------------------------------------
+// 5. LEGENDS / READING GUIDE
+// --------------------------------------------------
+
+function drawLegends() {
+  drawBandLegend();
+  drawHeightLegend();
+  drawLengthLegend();
+  drawColorLegend();
+  drawFrostedLegend();
+}
+
+function drawBandLegend() {
+  const svg = d3.select("#legend-band").append("svg")
+    .attr("viewBox", "0 0 190 80")
+    .attr("width", "100%")
+    .style("max-width", "190px");
+
+  const g = svg.append("g").attr("transform", "translate(60, 140)");
+  const start = -0.32;
+  const end = 0.32;
+
+  g.append("path")
+    .attr("class", "band-arc")
+    .style("cursor", "default")
+    .attr("d", d3.arc()({
+      innerRadius: 100, outerRadius: 112, startAngle: start, endAngle: end
+    }));
+
+  d3.range(4).forEach(i => {
+    const angle = start + (i + 0.5) * (end - start) / 4;
+    const [x1, y1] = polar(115, angle);
+    const [x2, y2] = polar(134, angle);
+    g.append("line")
+      .attr("x1", x1).attr("y1", y1).attr("x2", x2).attr("y2", y2)
+      .attr("stroke", "#8a8a85");
+  });
+
+  svg.append("text").attr("x", 132).attr("y", 26).text("1 line =");
+  svg.append("text").attr("x", 132).attr("y", 40).text("1 member");
+  svg.append("text").attr("x", 0).attr("y", 72)
+    .text("Arc length = number of members");
+}
+
+function drawHeightLegend() {
+  const rows = [
+    { label: "150 cm", height: 150 },
+    { label: "175 cm", height: 175 },
+    { label: "200 cm", height: 200 },
+    { label: "unknown", height: null }
+  ];
+
+  const svg = d3.select("#legend-height").append("svg")
+    .attr("viewBox", "0 0 210 82")
+    .attr("width", "100%")
+    .style("max-width", "210px");
+
+  rows.forEach((row, i) => {
+    const y = 10 + i * 20;
+    const length = row.height == null
+      ? UNKNOWN_HEIGHT_LENGTH
+      : heightScale(row.height);
+
+    svg.append("line")
+      .attr("x1", 0).attr("x2", length)
+      .attr("y1", y).attr("y2", y)
+      .attr("stroke", "#8a8a85")
+      .attr("stroke-dasharray", row.height == null ? "2 2" : null);
+
+    svg.append("text")
+      .attr("x", length + 6).attr("y", y + 4)
+      .text(row.label);
+  });
+}
+
+function drawLengthLegend() {
+  const svg = d3.select("#legend-length").append("svg")
+    .attr("width", 120).attr("height", 70);
+
+  ["short", "medium", "long"].forEach((length, i) => {
+    const y = 10 + i * 22;
+
+    svg.append("circle")
+      .attr("cx", 10).attr("cy", y)
+      .attr("r", HAIR_LENGTH_RADIUS[length])
+      .attr("fill", "#ffffff").attr("stroke", "#333");
+
+    svg.append("text")
+      .attr("x", 26).attr("y", y + 4)
+      .text(length);
+  });
+}
+
+function drawColorLegend() {
+  const colors = getHairColorsInData();
+  const counts = d3.rollup(state.members, v => v.length, d => d.hairColor);
+
+  const svg = d3.select("#legend-color").append("svg")
+    .attr("width", 170).attr("height", colors.length * 14 + 4);
+
+  colors.forEach((color, i) => {
+    const y = 8 + i * 14;
+
+    svg.append("circle")
+      .attr("cx", 6).attr("cy", y).attr("r", 4.5)
+      .attr("fill", HAIR_COLORS[color] || "#999")
+      .attr("stroke", "#333").attr("stroke-width", 0.8);
+
+    svg.append("text")
+      .attr("x", 18).attr("y", y + 4)
+      .text(`${color} (${counts.get(color)})`);
+  });
+}
+
+function drawFrostedLegend() {
+  const rows = [
+    { label: "yes, light tips", color: FROSTED_COLORS.yes },
+    { label: "green tips", color: FROSTED_COLORS.green },
+    { label: "red tips", color: FROSTED_COLORS.red },
+    { label: "no diamond = no frosting", color: null }
+  ];
+
+  const svg = d3.select("#legend-frosted").append("svg")
+    .attr("width", 180).attr("height", 84);
+
+  rows.forEach((row, i) => {
+    const y = 10 + i * 20;
+
+    if (row.color) {
+      svg.append("path")
+        .attr("d", diamond())
+        .attr("transform", `translate(8, ${y})`)
+        .attr("fill", row.color)
+        .attr("stroke", "#333").attr("stroke-width", 0.8);
+    }
+
+    svg.append("text")
+      .attr("x", row.color ? 22 : 0).attr("y", y + 4)
+      .text(row.label);
+  });
+}
+
+
+// --------------------------------------------------
+// 6. THE RADIAL CHART
 // --------------------------------------------------
 
 function drawChart() {
@@ -154,352 +348,343 @@ function drawChart() {
 
   const orderedBands = getOrderedBands();
 
-  const width = 720;
-  const height = 720;
-  const outerRadius = 300;
-  const innerRadius = 90;
-
-  const svg = chartContainer
-    .append("svg")
-    .attr("viewBox", `0 0 ${width} ${height}`)
+  const svg = chartContainer.append("svg")
+    .attr("viewBox", `0 0 ${SIZE} ${SIZE}`)
     .attr("role", "img")
-    .attr(
-      "aria-label",
-      "Radial stacked bar chart showing hair colors by boyband"
-    );
+    .attr("aria-label",
+      "Radial chart: one arc per boyband, one line per member. " +
+      "Line length shows height, dot size hair length, dot color hair color.")
+    .on("click", event => {
+      // Clicking empty space clears the selection.
+      if (event.target.tagName === "svg") selectBand(null);
+    });
 
   const plot = svg.append("g")
-    .attr(
-      "transform",
-      `translate(${width / 2}, ${height / 2})`
-    );
+    .attr("transform", `translate(${SIZE / 2}, ${SIZE / 2})`);
 
-  // Each band occupies one angular slice.
-  const angleScale = d3.scaleBand()
-    .domain(orderedBands.map(d => d.band))
-    .range([0, 2 * Math.PI])
-    .paddingInner(0.08);
+  // d3.pie divides the circle: each band gets an angle proportional
+  // to its number of members.
+  const pie = d3.pie()
+    .value(d => d.total)
+    .sort(null)
+    .padAngle(0.008);
 
-  // The radial scale maps member counts to distance from center.
-  const maxTotal = d3.max(orderedBands, d => d.total) || 1;
+  const arcs = pie(orderedBands);
 
-  const radiusScale = d3.scaleLinear()
-    .domain([0, maxTotal])
-    .range([innerRadius, outerRadius]);
+  drawBandArcs(plot, arcs);
+  drawBandLabels(plot, arcs);
+  drawMembers(plot, arcs);
+  drawCenter(plot);
 
-  // Reference circles help compare total radial lengths.
-  const ticks = d3.ticks(0, maxTotal, 4)
-    .filter(value => value > 0);
+  applyHighlight();
+}
 
-  plot.selectAll(".reference-circle")
-    .data(ticks)
-    .join("circle")
-    .attr("class", "reference-circle")
-    .attr("r", value => radiusScale(value))
-    .attr("fill", "none")
-    .attr("stroke", "#e7e3da")
-    .attr("stroke-dasharray", "3 4");
-
-  // Create stacked values for each hair-color category.
-  const stack = d3.stack()
-    .keys(hairColors)
-    .value((band, color) => band.counts[color] || 0);
-
-  const stackedSeries = stack(orderedBands);
-
-  // Convert each stacked value into a circular arc.
+function drawBandArcs(plot, arcs) {
   const arcGenerator = d3.arc()
-    .startAngle(d => angleScale(d.data.band))
-    .endAngle(
-      d => angleScale(d.data.band) + angleScale.bandwidth()
-    )
-    .innerRadius(d => radiusScale(d[0]))
-    .outerRadius(d => radiusScale(d[1]));
+    .innerRadius(RING_INNER)
+    .outerRadius(RING_OUTER)
+    .cornerRadius(2);
 
-  const seriesGroups = plot.selectAll(".hair-series")
-    .data(stackedSeries)
-    .join("g")
-    .attr("class", "hair-series");
+  plot.append("g")
+    .attr("class", "band-arcs")
+    .selectAll("path")
+    .data(arcs)
+    .join("path")
+    .attr("class", "band-arc")
+    .attr("d", arcGenerator)
+    .attr("tabindex", 0)
+    .attr("role", "button")
+    .attr("aria-label", d => `${d.data.band}, ${d.data.total} members`)
+    .on("click", (event, d) => toggleBand(d.data.band))
+    .on("keydown", (event, d) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        toggleBand(d.data.band);
+      }
+    })
+    .on("mousemove", (event, d) => showTooltip(event,
+      `<strong>${d.data.band}</strong>${d.data.total} members · click to explore`))
+    .on("mouseleave", hideTooltip);
+}
 
-  seriesGroups.each(function (series) {
-    d3.select(this)
-      .selectAll("path")
-      .data(
-        series
-          .map(d => ({
-            ...d,
-            hairColor: series.key,
-            bandName: d.data.band
-          }))
-          .filter(d => d[1] > d[0])
-      )
-      .join("path")
-      .attr("class", function (d) {
-        let classes = "band-arc";
+function drawBandLabels(plot, arcs) {
+  plot.append("g")
+    .attr("class", "band-labels")
+    .selectAll("text")
+    .data(arcs)
+    .join("text")
+    .attr("class", "band-label")
+    .attr("dy", "0.35em")
+    .attr("transform", d => {
+      const angle = (d.startAngle + d.endAngle) / 2;
+      const degrees = angle * 180 / Math.PI - 90;
+      // Flip labels on the left half so they are never upside down.
+      const flip = angle > Math.PI ? " rotate(180)" : "";
+      return `rotate(${degrees}) translate(${LABEL_RADIUS}, 0)${flip}`;
+    })
+    .attr("text-anchor", d =>
+      (d.startAngle + d.endAngle) / 2 > Math.PI ? "start" : "end")
+    .text(d => d.data.band)
+    .on("click", (event, d) => toggleBand(d.data.band));
+}
 
-        if (selectedBand === d.bandName) {
-          classes += " selected";
-        }
+function drawMembers(plot, arcs) {
+  // Give every member an angle inside his band's arc.
+  const placed = arcs.flatMap(arc => {
+    const start = arc.startAngle + arc.padAngle / 2;
+    const end = arc.endAngle - arc.padAngle / 2;
+    const step = (end - start) / arc.data.members.length;
 
-        if (
-          selectedBand &&
-          selectedBand !== d.bandName
-        ) {
-          classes += " dimmed";
-        }
-
-        if (
-          activeHairColor !== "all" &&
-          activeHairColor !== d.hairColor
-        ) {
-          classes += " dimmed";
-        }
-
-        return classes;
-      })
-      .attr("fill", d =>
-        getHairColor(
-          d.hairColor,
-          hairColors.indexOf(d.hairColor)
-        )
-      )
-      .attr("d", arcGenerator)
-
-      // Hover: show the count for this segment.
-      .on("mousemove", function (event, d) {
-        const count = d[1] - d[0];
-
-        status
-          .classed("error", false)
-          .text(
-            `${d.bandName} · ${d.hairColor}: ${count} member(s)`
-          );
-      })
-
-      .on("mouseleave", function () {
-        status.text(
-          `${rawData.length} records · ${bands.length} bands`
-        );
-      })
-
-      // Click: select a band and show its details.
-      .on("click", function (event, d) {
-        selectedBand = d.bandName;
-
-        drawChart();
-        showBandDetails(selectedBand);
-      })
-
-      // Native SVG tooltip.
-      .append("title")
-      .text(d =>
-        `${d.bandName} — ${d.hairColor}: ${d[1] - d[0]}`
-      );
+    return arc.data.members.map((member, i) => ({
+      ...member,
+      angle: start + (i + 0.5) * step
+    }));
   });
 
-  // Center label.
-  plot.append("text")
-    .attr("class", "center-label")
-    .attr("y", -5)
-    .attr("font-size", 20)
-    .text("BOYBAND");
+  const groups = plot.append("g")
+    .attr("class", "members")
+    .selectAll("g")
+    .data(placed)
+    .join("g")
+    .attr("class", "member")
+    .on("click", (event, d) => toggleBand(d.band))
+    .on("mousemove", (event, d) => showTooltip(event,
+      `<strong>${d.name}</strong>${d.band}<br>${describeMember(d)}`))
+    .on("mouseleave", hideTooltip);
 
+  // Line: length = height.
+  groups.append("line")
+    .attr("class", d => d.height == null ? "unknown-height" : null)
+    .attr("x1", d => polar(LINE_START, d.angle)[0])
+    .attr("y1", d => polar(LINE_START, d.angle)[1])
+    .attr("x2", d => polar(LINE_START + lineLength(d), d.angle)[0])
+    .attr("y2", d => polar(LINE_START + lineLength(d), d.angle)[1]);
+
+  // Circle: size = hair length, color = hair color.
+  groups.append("circle")
+    .attr("r", d => HAIR_LENGTH_RADIUS[d.hairLength])
+    .attr("fill", hairFill)
+    .attr("transform", d => {
+      const r = LINE_START + lineLength(d) + HAIR_LENGTH_RADIUS[d.hairLength];
+      return `translate(${polar(r, d.angle)})`;
+    });
+
+  // Diamond: only drawn for members with frosted tips.
+  groups.filter(d => d.frosted)
+    .append("path")
+    .attr("class", "frosted")
+    .attr("d", diamond())
+    .attr("fill", d => FROSTED_COLORS[d.frosted] || FROSTED_COLORS.yes)
+    .attr("transform", d => {
+      const r = LINE_START + lineLength(d) +
+        2 * HAIR_LENGTH_RADIUS[d.hairLength] + 7;
+      const degrees = d.angle * 180 / Math.PI;
+      return `translate(${polar(r, d.angle)}) rotate(${degrees})`;
+    });
+}
+
+function drawCenter(plot) {
   plot.append("text")
-    .attr("class", "center-label")
-    .attr("y", 19)
-    .attr("font-size", 20)
-    .text("BLUEPRINT");
+    .attr("class", "center-title")
+    .attr("y", -6)
+    .text(`${state.bands.length} boybands`);
 
   plot.append("text")
     .attr("class", "center-subtitle")
-    .attr("y", 41)
-    .text(`${bands.length} bands`);
-
-  drawLegend();
+    .attr("y", 14)
+    .text(`${state.members.length} members`);
 }
 
 
 // --------------------------------------------------
-// 6. BAND DETAILS AND MEMBER LIST
+// 7. HIGHLIGHTING (selection + hair-color filter)
 // --------------------------------------------------
 
-function showBandDetails(bandName) {
-  const band = bands.find(d => d.band === bandName);
+function applyHighlight() {
+  const selected = state.selectedBand;
+  const color = state.activeHairColor;
+
+  chartContainer.selectAll(".band-arc")
+    .classed("selected", d => d.data.band === selected)
+    .attr("aria-pressed", d => d.data.band === selected);
+
+  chartContainer.selectAll(".band-label")
+    .classed("selected", d => d.data.band === selected)
+    .classed("dimmed", d => selected && d.data.band !== selected);
+
+  chartContainer.selectAll(".member")
+    .classed("selected", d => d.band === selected)
+    .classed("dimmed", d =>
+      (selected && d.band !== selected) ||
+      (color !== "all" && d.hairColor !== color));
+
+  updateStatus();
+}
+
+function updateStatus() {
+  const color = state.activeHairColor;
+
+  if (color === "all") {
+    status.text(
+      `${state.members.length} members · ${state.bands.length} bands`);
+    return;
+  }
+
+  const matches = state.members.filter(m => m.hairColor === color);
+  const bandCount = new Set(matches.map(m => m.band)).size;
+
+  status.text(
+    `${capitalize(color)} hair: ${matches.length} members in ${bandCount} bands`);
+}
+
+
+// --------------------------------------------------
+// 8. SELECTION AND DETAILS PANEL
+// --------------------------------------------------
+
+function toggleBand(bandName) {
+  selectBand(state.selectedBand === bandName ? null : bandName);
+}
+
+function selectBand(bandName) {
+  state.selectedBand = bandName;
+  applyHighlight();
+  showDetails();
+}
+
+function showDetails() {
+  const band = state.bands.find(b => b.band === state.selectedBand);
+
+  d3.select("#details-empty").attr("hidden", band ? true : null);
+  d3.select("#details-content").attr("hidden", band ? null : true);
 
   if (!band) return;
 
-  d3.select("#detail-title").text(band.band);
+  d3.select("#details-title").text(band.band);
 
-  d3.select("#detail-summary").text(
-    `${band.total} dataset record(s). The breakdown shows the recorded hair colors.`
-  );
+  const topColor = d3.greatest(
+    d3.rollup(band.members, v => v.length, m => m.hairColor),
+    d => d[1]
+  )[0];
 
-  const breakdown = d3.select("#detail-breakdown");
-  breakdown.html("");
+  const heightText = band.avgHeight == null
+    ? "no heights recorded"
+    : `average height ${formatHeight(band.avgHeight)} ` +
+      `(${band.knownHeights} of ${band.total} known)`;
 
-  const maxCount = d3.max(Object.values(band.counts)) || 1;
+  d3.select("#details-summary").text(
+    `${band.total} members · ${heightText} · mostly ${topColor} hair`);
 
-  Object.entries(band.counts)
-    .filter(([, count]) => count > 0)
-    .sort((a, b) => d3.descending(a[1], b[1]))
-    .forEach(function ([color, count], index) {
-      const row = breakdown.append("div")
-        .attr("class", "breakdown-row");
+  const items = d3.select("#member-list")
+    .selectAll("li")
+    .data(band.members, d => d.name)
+    .join("li");
 
-      row.append("span")
-        .attr("class", "swatch")
-        .style("background", getHairColor(color, index));
+  items.html("");
 
-      row.append("span")
-        .text(capitalize(color));
+  // Small glyph that repeats the encoding from the chart.
+  const glyph = items.append("svg")
+    .attr("width", 34).attr("height", 34)
+    .attr("aria-hidden", true);
 
-      row.append("strong")
-        .text(count);
+  glyph.append("circle")
+    .attr("cx", 17).attr("cy", 17)
+    .attr("r", d => HAIR_LENGTH_RADIUS[d.hairLength] * 2.2)
+    .attr("fill", hairFill)
+    .attr("stroke", "#333");
 
-      row.append("div")
-        .attr("class", "bar-bg")
-        .append("div")
-        .attr("class", "bar-fill")
-        .style("width", `${(count / maxCount) * 100}%`)
-        .style("background", getHairColor(color, index));
-    });
+  glyph.filter(d => d.frosted)
+    .append("path")
+    .attr("d", diamond())
+    .attr("transform", "translate(28, 6)")
+    .attr("fill", d => FROSTED_COLORS[d.frosted] || FROSTED_COLORS.yes)
+    .attr("stroke", "#333").attr("stroke-width", 0.8);
 
-  const memberList = d3.select("#member-list");
-  memberList.html("");
-
-  band.members
-    .slice()
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .forEach(function (member) {
-      memberList.append("li")
-        .text(`${member.name} — ${member.hair_color}`);
-    });
+  const text = items.append("div");
+  text.append("strong").text(d => d.name);
+  text.append("span").text(d => `Born ${d.dob}`);
+  text.append("span").text(describeMember);
 }
 
 
 // --------------------------------------------------
-// 7. FILTER INTERACTION
+// 9. TOOLTIP
 // --------------------------------------------------
 
-function setupFilter() {
-  filterSelect.on("change", function () {
-    activeHairColor = this.value;
+function showTooltip(event, html) {
+  const [x, y] = d3.pointer(event, chartArea);
+
+  tooltip
+    .attr("hidden", null)
+    .html(html)
+    .style("left", `${Math.min(x + 14, chartArea.clientWidth - 230)}px`)
+    .style("top", `${y + 14}px`);
+}
+
+function hideTooltip() {
+  tooltip.attr("hidden", true);
+}
+
+
+// --------------------------------------------------
+// 10. CONTROLS
+// --------------------------------------------------
+
+function setupControls() {
+  const filter = d3.select("#hair-filter");
+
+  getHairColorsInData().forEach(color => {
+    filter.append("option")
+      .attr("value", color)
+      .text(capitalize(color));
+  });
+
+  filter.on("change", function () {
+    state.activeHairColor = this.value;
+    applyHighlight();
+  });
+
+  d3.select("#sort-select").on("change", function () {
+    state.sortMode = this.value;
     drawChart();
+  });
+
+  d3.select("#close-details").on("click", () => selectBand(null));
+
+  d3.select(window).on("keydown", event => {
+    if (event.key === "Escape") selectBand(null);
   });
 }
 
 
 // --------------------------------------------------
-// 8. SORT INTERACTION
-// --------------------------------------------------
-
-function setupSorting() {
-  sortSelect.on("change", function () {
-    sortMode = this.value;
-    drawChart();
-  });
-}
-
-
-// --------------------------------------------------
-// 9. RESET BUTTON
-// --------------------------------------------------
-
-function setupReset() {
-  resetButton.on("click", function () {
-    selectedBand = null;
-    activeHairColor = "all";
-    sortMode = "size-desc";
-
-    filterSelect.property("value", "all");
-    sortSelect.property("value", "size-desc");
-
-    d3.select("#detail-title")
-      .text("Explore a band");
-
-    d3.select("#detail-summary")
-      .text(
-        "Select a wedge in the chart to see its breakdown and member list."
-      );
-
-    d3.select("#detail-breakdown").html("");
-
-    d3.select("#member-list")
-      .html('<li class="muted">No band selected yet.</li>');
-
-    drawChart();
-
-    status.text(
-      `${rawData.length} records · ${bands.length} bands`
-    );
-  });
-}
-
-
-// --------------------------------------------------
-// 10. LOAD THE CSV FILE
+// 11. LOAD DATA AND START
 // --------------------------------------------------
 
 function loadData() {
   d3.csv("data/boys.csv")
-    .then(function (data) {
-      if (data.length === 0) {
-        throw new Error("The CSV file contains no data rows.");
+    .then(rows => {
+      const required = ["band", "name", "height", "hair_color",
+        "hair_length", "hair_frosted"];
+      const missing = required.filter(c => !rows.columns.includes(c));
+
+      if (missing.length > 0) {
+        throw new Error(`Missing CSV columns: ${missing.join(", ")}`);
       }
 
-      const requiredColumns = [
-        "band",
-        "name",
-        "hair_color"
-      ];
+      state.members = rows.map(prepareMember);
+      state.bands = groupBands(state.members);
 
-      const missingColumns = requiredColumns.filter(
-        column => !data.columns.includes(column)
-      );
-
-      if (missingColumns.length > 0) {
-        throw new Error(
-          "Missing CSV columns: " + missingColumns.join(", ")
-        );
-      }
-
-      rawData = data;
-      bands = prepareData(rawData);
-
-      // Populate the hair-color filter from the actual data.
-      hairColors.forEach(function (color) {
-        filterSelect.append("option")
-          .attr("value", color)
-          .text(capitalize(color));
-      });
-
-      d3.select("#dataset-summary")
-        .text(`${rawData.length} records · ${bands.length} bands`);
-
-      status.text(
-        `${rawData.length} records · ${bands.length} bands`
-      );
-
+      drawLegends();
+      setupControls();
       drawChart();
-      setupFilter();
-      setupSorting();
-      setupReset();
     })
-    .catch(function (error) {
+    .catch(error => {
       console.error("CSV loading error:", error);
-
-      status
-        .classed("error", true)
-        .text(
-          `Could not load boyband.csv. ${error.message} ` +
-          "Check the filename and open index.html with Live Server."
-        );
+      status.classed("error", true).text(
+        `Could not load data/boys.csv. ${error.message} ` +
+        "Open Index.html through a local server (e.g. Live Server).");
     });
 }
-
-
-// --------------------------------------------------
-// 11. START THE VISUALIZATION
-// --------------------------------------------------
 
 loadData();
