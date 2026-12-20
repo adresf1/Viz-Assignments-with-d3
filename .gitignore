@@ -1,3 +1,4 @@
 # Word-dokumenter
 *.docx
 ~$*.docx
+*.pdf
